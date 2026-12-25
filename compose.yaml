@@ -1,0 +1,74 @@
+x-db: &db
+  image: postgres:16-alpine
+  environment:
+    POSTGRES_USER: student
+    POSTGRES_PASSWORD: student
+    POSTGRES_DB: ipfs
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U student -d ipfs"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+x-node: &node
+  build: .
+  networks:
+    default:
+      aliases: [ipfs-peers]
+  healthcheck: &api-check
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json')"]
+    interval: 3s
+    timeout: 3s
+    retries: 30
+
+services:
+  db1:
+    <<: *db
+    volumes: [data1:/var/lib/postgresql/data]
+  db2:
+    <<: *db
+    volumes: [data2:/var/lib/postgresql/data]
+  db3:
+    <<: *db
+    profiles: [extra]
+    volumes: [data3:/var/lib/postgresql/data]
+  node1:
+    <<: *node
+    ports: ["127.0.0.1:8011:8000"]
+    environment:
+      DATABASE_URL: postgresql://student:student@db1/ipfs
+      IPFS_PEER: http://node2:8000
+    depends_on:
+      db1: {condition: service_healthy}
+  node2:
+    <<: *node
+    ports: ["127.0.0.1:8012:8000"]
+    environment:
+      DATABASE_URL: postgresql://student:student@db2/ipfs
+      IPFS_PEER: http://node1:8000
+    depends_on:
+      db2: {condition: service_healthy}
+  node3:
+    <<: *node
+    profiles: [extra]
+    ports: ["127.0.0.1:8013:8000"]
+    environment:
+      DATABASE_URL: postgresql://student:student@db3/ipfs
+      IPFS_PEER: http://node1:8000
+    depends_on:
+      db3: {condition: service_healthy}
+  uploader:
+    build: .
+    healthcheck: *api-check
+    command: ["uvicorn", "uploader.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:8010:8000"]
+    environment:
+      NODE_URL: http://node1:8000
+    depends_on:
+      node1: {condition: service_healthy}
+      node2: {condition: service_healthy}
+
+volumes:
+  data1:
+  data2:
+  data3:
